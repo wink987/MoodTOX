@@ -25,7 +25,7 @@ def init_args():
     parser = experiment_parser('Train MoodTOX on DrugOOD.')
     parser.add_argument('--lr', type=float, default=1e-3)
     parser.add_argument('--num_domain', type=int, default=20)
-    parser.add_argument('--epoch_main', type=int, default=50)
+    parser.add_argument('--epoch_main', type=int, default=500)
     parser.add_argument('--epoch_ast', type=int, default=20)
     parser.add_argument('--lambda_loss', type=float, default=1)
     parser.add_argument('--dist', choices=('uniform', 'gaussian'), default='uniform')
