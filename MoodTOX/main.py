@@ -162,8 +162,9 @@ def fit_predictor(model, conditional, classifier, loaders, optimizer,
     deviation_loss = DeviationLoss(activation='abs', reduction='mean')
     checkpoint_path = log_path.with_name(f'model-{time()}.pth')
     temporary_checkpoint = checkpoint_path.with_suffix('.pth.tmp')
-    best_auc = None
-    report['valid'], report['test'] = {}, {}
+    best_epoch = None
+    validation_auc = []
+    report['valid'] = {'auc': validation_auc}
 
     for epoch in range(args.epoch_main):
         print(f'[INFO] Training MoodTOX, epoch {epoch}')
@@ -172,25 +173,16 @@ def fit_predictor(model, conditional, classifier, loaders, optimizer,
             mean_loss, deviation_loss, prior, args.lambda_loss, device,
         )
 
-        for name, split in (('valid', 'ood_val'), ('test', 'ood_test')):
-            scores = eval_one_epoch(model, loaders[split], device)
-            print(f'[INFO] {name}: {scores}')
-            for metric, score in scores.items():
-                report[name].setdefault(metric, []).append(score)
-
-        current_auc = report['valid']['auc'][-1]
-        if best_auc is None or current_auc > best_auc:
+        current_auc = eval_one_epoch(model, loaders['ood_val'], device)['auc']
+        validation_auc.append(current_auc)
+        print(f'[INFO] valid AUC: {current_auc}')
+        if best_epoch is None or current_auc > validation_auc[best_epoch]:
             torch.save({'main': model.state_dict(), **environment_weights}, temporary_checkpoint)
             temporary_checkpoint.replace(checkpoint_path)
-            best_auc = current_auc
+            best_epoch = epoch
         write_log(log_path, report)
 
-    report['best'] = {}
-    for metric, values in report['valid'].items():
-        epoch = int(np.argmax(values))
-        report['best'][metric] = [epoch, values[epoch], report['test'][metric][epoch]]
-    print('[INFO] best results:', report['best'])
-    write_log(log_path, report)
+    return checkpoint_path, best_epoch
 
 
 def main():
@@ -198,7 +190,7 @@ def main():
     data_config, model_config, device = prepare_experiment(args)
     directory, log_name = make_log(args)
     log_path = Path(directory) / log_name
-    loaders = build_loaders(data_config, ('train', 'ood_val', 'ood_test'), args.seed)
+    loaders = build_loaders(data_config, ('train', 'ood_val'), args.seed)
     model, conditional, classifier = build_models_from_cfg(
         model_config, device, args.num_domain, data_config.num_class,
     )
@@ -215,10 +207,23 @@ def main():
     report = {'config': vars(args), 'loss': history}
     write_log(log_path, dict(report, best_ep=best_epoch))
     report['ast_best'] = best_epoch
-    fit_predictor(
+    checkpoint_path, selected_epoch = fit_predictor(
         model, conditional, classifier, loaders, optimizer, prior, args,
         device, report, log_path, environment_weights,
     )
+
+    report['best'] = {}
+    if selected_epoch is not None:
+        checkpoint = torch.load(checkpoint_path, map_location=device)
+        model.load_state_dict(checkpoint['main'])
+        test_loader = build_loaders(data_config, ('ood_test',), args.seed)['ood_test']
+        test_auc = eval_one_epoch(model, test_loader, device)['auc']
+        selected_auc = report['valid']['auc'][selected_epoch]
+        report['test'] = {'epoch': selected_epoch, 'auc': test_auc}
+        report['best']['auc'] = [selected_epoch, selected_auc, test_auc]
+        print(f'[INFO] test AUC (epoch {selected_epoch}): {test_auc}')
+    print('[INFO] best results:', report['best'])
+    write_log(log_path, report)
 
 
 if __name__ == '__main__':

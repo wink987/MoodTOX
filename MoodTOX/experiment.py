@@ -73,4 +73,4 @@ def eval_one_epoch(model, loader, device, verbose=True):
         substructures = parse_substructures(batch['subs'])
         probabilities.append(model(graphs, substructures).softmax(dim=-1).cpu())
         labels.append(batch['gt_label'].cpu())
-    return evaluate(torch.cat(probabilities), torch.cat(labels), metric=['auc', 'accuracy'])
+    return evaluate(torch.cat(probabilities), torch.cat(labels), metric='auc')
